@@ -22,6 +22,7 @@ import { withApprovalInstructions } from './approval/approvalInstructions.ts';
 import { checkApprovalPolicy } from './approval/approvalPolicy.ts';
 import { readChangesData, withChangesDataArgument } from './approval/readOnlyClaim.ts';
 import type { ApprovalMemory } from './approval/approvalMemory.ts';
+import { eitherSignal } from './eitherSignal.ts';
 import { GuardStop } from './guards/chatGuard.ts';
 import type { ChatGuard } from './guards/chatGuard.ts';
 import type { AnswerStop } from './guards/policy.ts';
@@ -147,7 +148,7 @@ function startRun(options: ConversationOptions): ConversationRun {
     throw new GuardStop('question', verdict.reason);
   }
   const cut = new AbortController();
-  const signal = options.signal ? AbortSignal.any([options.signal, cut.signal]) : cut.signal;
+  const signal = eitherSignal(options.signal, cut.signal);
   const watch = watchStream(guard, options.onText, () => cut.abort());
   return { options, history, added: [], approvalMemory, signal, watch };
 }

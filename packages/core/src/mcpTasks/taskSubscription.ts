@@ -6,6 +6,7 @@
 
 import { DEFAULT_REQUEST_TIMEOUT_MSEC, SUBSCRIPTION_ID_META_KEY } from '@modelcontextprotocol/client';
 import type { JSONRPCNotification } from '@modelcontextprotocol/client';
+import { eitherSignal } from '../eitherSignal.ts';
 import type { TaskChannel } from './taskChannel.ts';
 import { readTask, taskEnd } from './taskShapes.ts';
 import type { TaskEnd, TaskState } from './taskShapes.ts';
@@ -87,7 +88,7 @@ export class TaskSubscription {
     signal.addEventListener('abort', stopped, { once: true });
     this.acknowledgement = setTimeout(() => this.settle('refused'), ACKNOWLEDGEMENT_WAIT_MS);
     this.channel.request('subscriptions/listen', { notifications: { taskIds: [this.taskId] } }, {
-      id: this.id, signal: AbortSignal.any([signal, closing.signal]),
+      id: this.id, signal: eitherSignal(signal, closing.signal),
       onNotification: (notification) => this.heard(notification, signal), onStreamEnd: () => this.ended(),
     }).then(() => this.ended(), () => (closing.signal.aborted || signal.aborted ? undefined : this.ended()));
     try {

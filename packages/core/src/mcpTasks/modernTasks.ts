@@ -14,6 +14,7 @@
 
 import { DEFAULT_REQUEST_TIMEOUT_MSEC } from '@modelcontextprotocol/client';
 import type { JSONRPCNotification } from '@modelcontextprotocol/client';
+import { eitherSignal } from '../eitherSignal.ts';
 import type { TaskChannel } from './taskChannel.ts';
 import { TaskLifetime, TaskSubscription } from './taskSubscription.ts';
 import { createdTask, isCallToolResult, stoppedByVisitor, taskEnd } from './taskShapes.ts';
@@ -39,7 +40,7 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 // Follows the task to its end, or null when the client cannot follow it.
 async function followTask(channel: TaskChannel, task: TaskState, signal: AbortSignal): Promise<CallOutcome> {
   const following = new AbortController();
-  const watched = AbortSignal.any([signal, following.signal]);
+  const watched = eitherSignal(signal, following.signal);
   const lifetime = new TaskLifetime(task, following.signal);
   let attempts = 0;
   try {
@@ -107,7 +108,7 @@ async function sendCall(channel: TaskChannel, params: ToolCallParams,
     }
   };
   const meta = { ...params._meta, progressToken: token };
-  const stopped = signal ? AbortSignal.any([signal, silence.signal]) : silence.signal;
+  const stopped = eitherSignal(signal, silence.signal);
   try {
     return await channel.request('tools/call', { ...params, _meta: meta }, { signal: stopped, onNotification: heard });
   } catch (error) {
