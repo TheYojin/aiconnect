@@ -27,8 +27,13 @@ import { WEB_ACCOUNT_KEY, WEB_CHOICE_KEY, WebAccountStore } from './webAccountSt
 import type { WebAccountId, WebCredential } from './webAccountStore.ts';
 
 export interface WebAccountOptions {
-  // The site's public key from TensorPass, which offers the TensorPass plan's sign in.
+  // The site's public key from TensorPass, which offers the TensorPass plan's sign in and TensorPass's free answers.
   siteKey?: string;
+  // Whether TensorPass's free answers answer a visitor signed in to nothing, on a site with a site key: true unless
+  // false. False keeps everything else the key gives, the sign in, Explore and the connector. An admin panel or a
+  // back office passes false, since its questions and its tools' results carry the site's own data, which would
+  // otherwise go to the free answers' providers, some of which may use the questions to train their models.
+  freeAnswers?: boolean;
   // The Solana or Bitcoin address of the developer who built the site's integration, which earns them a share
   // of the plan payments of the subscribers the site brings. TensorPass's gateway checks the address.
   devId?: string;
@@ -94,7 +99,7 @@ export class WebAccountSource {
   private readonly onChange: () => void;
   private readonly store: WebAccountStore;
   private readonly signInCallback?: string;
-  // TensorPass's free answers, on a site that set its site key.
+  // TensorPass's free answers, on a site that set its site key and did not turn them off.
   private readonly free: FreeAnswers | null;
 
   constructor({ options, onChange, store = new WebAccountStore(), fetch: fetchImpl }: WebAccountSourceDeps) {
@@ -102,8 +107,8 @@ export class WebAccountSource {
     this.store = store;
     this.accounts = accountsOf(options, fetchImpl);
     this.signInCallback = options.signInCallback;
-    this.free = options.siteKey ? new FreeAnswers({ gateway: options.planGateway ?? PLAN_GATEWAY,
-      siteKey: options.siteKey, onChange, fetch: fetchImpl }) : null;
+    this.free = options.siteKey && options.freeAnswers !== false ? new FreeAnswers({
+      gateway: options.planGateway ?? PLAN_GATEWAY, siteKey: options.siteKey, onChange, fetch: fetchImpl }) : null;
     globalThis.addEventListener?.('storage', (event: StorageEvent) => {
       if (event.key === WEB_ACCOUNT_KEY || event.key === WEB_CHOICE_KEY) {
         this.onChange();

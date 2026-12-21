@@ -19,6 +19,7 @@ import { findWallet, presentWallet, walletHostOf, WalletRequestError } from './w
 import type { WalletHost, WalletLinkParams, WalletProvider, WalletRefusal } from './walletProvider.ts';
 import { visitorBrowser, walletInstallUrl } from './visitorBrowser.ts';
 import type { VisitorBrowser } from './visitorBrowser.ts';
+import { warnMissingSiteKey } from './missingSiteKey.ts';
 import { siteBeacon } from './siteBeacon.ts';
 import type { SiteEvent } from './siteBeacon.ts';
 import { WebAccountSource } from './webAccounts/webAccountSource.ts';
@@ -37,8 +38,9 @@ import type { WalletFetch } from './wireProtocols/walletFetch.ts';
 
 export type { ActiveWebKey, ConnectedState, ConnectionState, WebSignInFailure } from './connectionState.ts';
 
-// What a site sets on its client: its TensorPass site key, which offers the TensorPass plan's sign in to a
-// visitor without the wallet, and the models the web accounts answer with.
+// What a site sets on its client: its TensorPass site key, which turns on the free answers and the TensorPass plan's
+// sign in for a visitor without the wallet and lists the site in Explore, and the models the web accounts answer
+// with. A page whose client has no key gets a warning in its console (missingSiteKey.ts).
 export type AiConnectOptions = WebAccountOptions;
 
 // The options an OpenAI or Anthropic SDK client takes to answer through the wallet. The SDKs
@@ -190,6 +192,7 @@ export class AiConnect {
     // A client built during a server render stays in the checking state, and so does a sign in's popup,
     // which hands its answer to the page that opened it and closes.
     if (typeof window !== 'undefined' && this.web.takeCallback() !== 'window') {
+      warnMissingSiteKey(options.siteKey);
       this.announce = siteBeacon(options);
       this.announce('load');
       localConnection()?.watch(window);

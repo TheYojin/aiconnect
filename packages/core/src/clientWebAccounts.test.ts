@@ -67,6 +67,15 @@ test('with neither the wallet nor a web account, a site key offers the free answ
     assert.deepEqual(client.webAccounts, ['tensorpass', 'openrouter']);
   });
 
+test('a site key with freeAnswers false offers TensorPass first and no free answers', async () => {
+  pageWithoutWallet(new Map());
+  const client = new AiConnect({ siteKey: 'tpk_site', freeAnswers: false });
+  const state = await settled(client);
+  assert.equal(state.status, 'noWallet');
+  assert.equal(state.status === 'noWallet' && state.free, undefined);
+  assert.deepEqual(client.webAccounts, ['tensorpass', 'openrouter']);
+});
+
 test('an expired window mark does not trap AiConnect on an unrelated ?code= URL', async () => {
   const stored = new Map<string, string>();
   pageWithoutWallet(stored);
