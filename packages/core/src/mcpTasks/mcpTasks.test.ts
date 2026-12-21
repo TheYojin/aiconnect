@@ -4,6 +4,7 @@
 // Servers of both revisions answer over real HTTP (taskServers.testing.ts), and the tab's sessionStorage is a map.
 
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { mock, test } from 'node:test';
 import { McpToolSource } from '../mcpToolSource.ts';
 import { TaskChannel } from './taskChannel.ts';
@@ -327,6 +328,22 @@ test('a call to a server that offers tasks, silent for 60 seconds, is closed and
   assert.equal(await call, INTERRUPTED);
   await held.closed;
   assert.equal(server.runs(), 1);
+});
+
+test('a task followed to its result keeps no listener on the page\'s signal, without AbortSignal.any', async (t) => {
+  openTab(t);
+  const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+  Reflect.deleteProperty(AbortSignal, 'any');
+  t.after(() => Object.defineProperty(AbortSignal, 'any', native));
+  const server = modernTaskServer();
+  const source = await sourceOn(await listening(server.http, t));
+  const page = new AbortController();
+  const call = source.callTool('report', {}, { signal: page.signal });
+  await server.created;
+  await settle();
+  server.finish('Done');
+  assert.equal(await call, 'Done');
+  assert.equal(getEventListeners(page.signal, 'abort').length, 0);
 });
 
 test('a request whose signal aborts while the task channel starts sends nothing and rejects', async () => {

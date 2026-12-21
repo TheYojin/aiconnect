@@ -52,9 +52,14 @@ export function resumeWaiting(tools: ToolSource, calls: ToolCall[], run: Convers
       continue;
     }
     const decline = new AbortController();
-    const signal = eitherSignal(run.signal, decline.signal);
+    const { signal, release } = eitherSignal(run.signal, decline.signal);
     const waited = tools.resume?.(call.name, call.id, { signal, images }) ?? null;
-    waited?.catch(() => {});
+    // The wait ends with its result, or with the Stop or the decline that cancels its task.
+    if (waited) {
+      waited.catch(() => {}).finally(release);
+    } else {
+      release();
+    }
     waits.set(call.id, waited && { waited, decline });
   }
   return waits;

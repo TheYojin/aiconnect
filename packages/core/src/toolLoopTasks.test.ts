@@ -7,6 +7,7 @@
 // it began asks the source for nothing.
 
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import type { ConversationApproval } from './approval/approvalGate.ts';
 import { createApprovalMemory } from './approval/approvalMemory.ts';
@@ -107,18 +108,50 @@ test('a resumed call the visitor declines has its task cancelled with a Stop and
 
 // The chat always passes the visitor's signal (react chatRun.ts), so a page reloaded while a call still waits joins
 // it with the decline here; the other tests pass no signal and never reach that join.
-test('a call left without a result resumes, and follows the visitor\'s Stop, without AbortSignal.any', async (t) => {
+function withoutAny(t: { after: (fn: () => void) => void }): void {
   const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
   Reflect.deleteProperty(AbortSignal, 'any');
   t.after(() => Object.defineProperty(AbortSignal, 'any', native));
-  const { tools, resumed } = shop(['c1']);
+}
+
+test('a call left without a result resumes and keeps no listener on the visitor\'s signal, without AbortSignal.any',
+  async (t) => {
+    withoutAny(t);
+    const { tools } = shop(['c1']);
+    const { approval } = cards('approve');
+    const { session } = sessionAnswering({ role: 'assistant', content: 'Order 7 is placed.' });
+    const stop = new AbortController();
+    const added = await runConversation({ session, tools, approval, messages: left, signal: stop.signal });
+    assert.deepEqual(added.map(({ role }) => role), ['tool', 'assistant']);
+    // A source that holds nothing for the call answers at once, and keeps nothing either.
+    const unheld = shop([]);
+    await runConversation({ session, tools: unheld.tools, approval, messages: left, signal: stop.signal });
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
+  });
+
+test('a call left without a result follows the visitor\'s Stop while it waits, without AbortSignal.any', async (t) => {
+  withoutAny(t);
+  const resumed: ToolResumeOptions[] = [];
+  const tools: ToolSource = {
+    listTools: async () => [ORDER],
+    callTool: async () => 'Order placed',
+    resume: (_name, _callId, options = {}) => {
+      resumed.push(options);
+      // A task's wait, which only the signal ends.
+      return new Promise((_resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+      });
+    },
+  };
   const { approval } = cards('approve');
   const { session } = sessionAnswering({ role: 'assistant', content: 'Order 7 is placed.' });
   const stop = new AbortController();
-  const added = await runConversation({ session, tools, approval, messages: left, signal: stop.signal });
-  assert.deepEqual(added.map(({ role }) => role), ['tool', 'assistant']);
+  const run = runConversation({ session, tools, approval, messages: left, signal: stop.signal });
+  await new Promise((resolve) => setImmediate(resolve));
   stop.abort('Stop');
-  assert.equal(resumed[0][2].signal?.reason, 'Stop');
+  await assert.rejects(run);
+  assert.equal(resumed[0].signal?.reason, 'Stop');
+  assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
 });
 
 test('a call the source holds nothing for gets the interrupted result, with no card and no run', async () => {

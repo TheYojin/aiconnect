@@ -41,7 +41,8 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 // Follows the task to its end, or null when the client cannot follow it.
 async function followTask(channel: TaskChannel, task: TaskState, signal: AbortSignal): Promise<CallOutcome> {
   const following = new AbortController();
-  const watched = eitherSignal(signal, following.signal);
+  // The `finally` aborts `following`, which takes the join's listener off the caller's signal.
+  const { signal: watched } = eitherSignal(signal, following.signal);
   const lifetime = new TaskLifetime(task, following.signal);
   let attempts = 0;
   try {
@@ -109,7 +110,7 @@ async function sendCall(channel: TaskChannel, params: ToolCallParams,
     }
   };
   const meta = { ...params._meta, progressToken: token };
-  const stopped = eitherSignal(signal, silence.signal);
+  const { signal: stopped, release } = eitherSignal(signal, silence.signal);
   try {
     return await channel.request('tools/call', { ...params, _meta: meta }, { signal: stopped, onNotification: heard });
   } catch (error) {
@@ -119,6 +120,7 @@ async function sendCall(channel: TaskChannel, params: ToolCallParams,
     throw error;
   } finally {
     clearTimeout(timer);
+    release();
   }
 }
 

@@ -7,6 +7,7 @@
 // person.
 
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type { ConversationApproval } from './approval/approvalGate.ts';
@@ -105,6 +106,25 @@ test('a verified call runs once with the token the site\'s server issued, in Ask
     assert.equal(requests[1].messages.at(-1)?.content, 'refund_order done');
   }
 });
+
+test('a page that passes one signal to every verified call keeps no listener on it, without AbortSignal.any',
+  async (t) => {
+    const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+    Reflect.deleteProperty(AbortSignal, 'any');
+    t.after(() => Object.defineProperty(AbortSignal, 'any', native));
+    const page = new AbortController();
+    for (let question = 0; question < 3; question += 1) {
+      const { tools, ran } = shop();
+      const site = factorSite('code');
+      const { session } = playedSession([calling(REFUND), says('Refunded.')]);
+      const { approval } = answering(
+        { mode: 'ask', rules: [{ tool: 'refund_order', effect: 'verify' }], ...site.policy }, [{ code: '123456' }],
+      );
+      await runConversation({ session, tools, messages: QUESTION, approval, signal: page.signal });
+      assert.deepEqual(ran.map(({ options }) => options?.approvalToken), ['token-for-r1']);
+    }
+    assert.equal(getEventListeners(page.signal, 'abort').length, 0);
+  });
 
 test('a factor card answered with anything but verify or a code fails closed and checks no factor', async () => {
   for (const answer of ['approve', 'approveKind', false, undefined, 'deny', { code: 123456 }, { pin: '123456' }]) {

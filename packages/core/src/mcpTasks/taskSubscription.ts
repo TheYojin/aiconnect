@@ -87,6 +87,7 @@ export class TaskSubscription {
 
   // Opens the subscription and gives how it ended. Aborting `signal` closes it and rejects with the signal's reason.
   async watch(signal: AbortSignal): Promise<Watched> {
+    // The `finally` aborts `closing`, which takes the join's listener off the caller's signal.
     const closing = new AbortController();
     let stopped: () => void = () => {};
     const watched = new Promise<Watched>((resolve, reject) => {
@@ -96,7 +97,7 @@ export class TaskSubscription {
     signal.addEventListener('abort', stopped, { once: true });
     this.acknowledgement = setTimeout(() => this.settle('refused'), ACKNOWLEDGEMENT_WAIT_MS);
     this.channel.request('subscriptions/listen', { notifications: { taskIds: [this.taskId] } }, {
-      id: this.id, signal: eitherSignal(signal, closing.signal),
+      id: this.id, signal: eitherSignal(signal, closing.signal).signal,
       onNotification: (notification) => this.heard(notification, signal), onStreamEnd: () => this.ended(),
     }).then(() => this.ended(), (error: unknown) => {
       if (!closing.signal.aborted && !signal.aborted) {

@@ -209,7 +209,7 @@ async function checkFactor(context: GateContext, verifyAction: NonNullable<Secon
     return { declined: undefined };
   }
   const ended = new AbortController();
-  const signal = eitherSignal(context.signal, ended.signal);
+  const { signal, release } = eitherSignal(context.signal, ended.signal);
   try {
     const token: unknown = await answerWithin(verifyAction({ ...request, signal }), remainingMs, context.signal);
     if (token === EXPIRED) {
@@ -219,6 +219,8 @@ async function checkFactor(context: GateContext, verifyAction: NonNullable<Secon
   } catch (error) {
     context.signal?.throwIfAborted();
     return { declined: error instanceof Error ? error.message : undefined };
+  } finally {
+    release();
   }
 }
 

@@ -95,6 +95,8 @@ export interface ConversationRun {
   added: ChatMessage[];
   approvalMemory?: ApprovalMemory;
   signal?: AbortSignal;
+  // Lets go of the caller's signal once the run ended (eitherSignal.ts).
+  release?: () => void;
   watch?: StreamWatch;
 }
 
@@ -150,9 +152,9 @@ function startRun(options: ConversationOptions): ConversationRun {
     throw new GuardStop('question', verdict.reason);
   }
   const cut = new AbortController();
-  const signal = eitherSignal(options.signal, cut.signal);
+  const { signal, release } = eitherSignal(options.signal, cut.signal);
   const watch = watchStream(guard, options.onText, () => cut.abort());
-  return { options, history, added: [], approvalMemory, signal, watch };
+  return { options, history, added: [], approvalMemory, signal, release, watch };
 }
 
 // The model receives each tool's name, description and input schema. A tool's title and annotations are for the
@@ -402,6 +404,16 @@ export async function runConversation(options: ConversationOptions): Promise<Cha
   options.signal?.throwIfAborted();
   checkMaxSteps(options.maxSteps);
   const run = startRun(options);
+  try {
+    return await runSteps(run);
+  } finally {
+    run.release?.();
+  }
+}
+
+// The run's steps: the calls an earlier page left, the call the visitor allowed, then the model's answers.
+async function runSteps(run: ConversationRun): Promise<ChatMessage[]> {
+  const { options } = run;
   const { tools } = options;
   // The catalog is read once, at the first step that offers tools. A run of one step never reads it, so
   // a catalog that cannot be read does not stop an answer that could not have used it. The read starts inside an
