@@ -1,10 +1,10 @@
 // The second factor and the second person in the conversation loop (approval/secondFactor.ts): a verified call runs
 // with the token the site's server issued, a wrong code, a closed passkey prompt, a declined card, a card left past its
 // delay, a factor still open when the delay ends and a token that is not a non empty string run nothing and the model
-// reads that the visitor declined or did not answer, Auto and Trust never skip either check, a
-// call handed to a second person tells the model whom it waits for, a ticket the chat cannot follow reads as not sent,
-// a ticket that comes back after Stop is withdrawn, and a rule asking for both hands the visitor's token to the second
-// person.
+// reads that the visitor declined or did not answer, a Stop closes the factor's prompt, also in a browser without
+// `AbortSignal.any`, Auto and Trust never skip either check, a call handed to a second person tells the model whom it
+// waits for, a ticket the chat cannot follow reads as not sent, a ticket that comes back after Stop is withdrawn, and a
+// rule asking for both hands the visitor's token to the second person.
 
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
@@ -124,6 +124,33 @@ test('a page that passes one signal to every verified call keeps no listener on 
       assert.deepEqual(ran.map(({ options }) => options?.approvalToken), ['token-for-r1']);
     }
     assert.equal(getEventListeners(page.signal, 'abort').length, 0);
+  });
+
+test('a Stop while the factor\'s prompt is open aborts its signal to close the prompt, without AbortSignal.any',
+  async (t) => {
+    const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+    Reflect.deleteProperty(AbortSignal, 'any');
+    t.after(() => Object.defineProperty(AbortSignal, 'any', native));
+    const { tools, ran } = shop();
+    let signal: AbortSignal | undefined;
+    const opened = Promise.withResolvers<void>();
+    const verifyAction = (request: VerifyRequest) => {
+      signal = request.signal;
+      opened.resolve();
+      return new Promise<string>(() => undefined);
+    };
+    const stop = new AbortController();
+    const { session } = playedSession([calling(REFUND), says('Not refunded.')]);
+    const { approval } = answering({
+      mode: 'trust', rules: [{ tool: 'refund_order', effect: 'verify' }], factor: 'passkey', verifyAction,
+    }, ['verify']);
+    const run = runConversation({ session, tools, messages: QUESTION, approval, signal: stop.signal });
+    await opened.promise;
+    stop.abort('Stop');
+    assert.equal(signal?.reason, 'Stop');
+    await assert.rejects(run);
+    assert.deepEqual(ran, []);
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
   });
 
 test('a factor card answered with anything but verify or a code fails closed and checks no factor', async () => {

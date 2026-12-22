@@ -1,5 +1,6 @@
 // The end of a web account's chat. A stop from the visitor rejects with the visitor's own reason, before the
-// provider's headers and while the answer streams. The provider's headers restart the limit of 5 minutes without a
+// provider's headers and while the answer streams, also in a browser without `AbortSignal.any`, such as Safari 17.0 to
+// 17.3. The provider's headers restart the limit of 5 minutes without a
 // byte, and a call that ended leaves no limit running. The other tests of the session are in
 // openAiCompatibleSession.test.ts, which these tests would take past 600 lines.
 
@@ -76,42 +77,56 @@ function stoppableProvider() {
 
 const STOP = new DOMException('The visitor stopped the answer', 'AbortError');
 
-test('a stop while the call waits for its headers rejects with the stop itself, not as a silent provider',
-  async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const provider = stoppableProvider();
-    const visitor = new AbortController();
-    const answer = webSession(config(provider.fetch)).chat({ messages: [], signal: visitor.signal });
-    await provider.reached;
-    t.mock.timers.tick(PROVIDER_SILENCE_MS - 1);
-    visitor.abort(STOP);
-    await assert.rejects(answer, (failure) => failure === STOP);
-    assert.equal(provider.signal()?.reason, STOP);
-  });
+// Deletes `AbortSignal.any` for the test when it runs as a browser without it, and puts it back once it ended.
+function withoutAnyIf(browser: string, t: { after: (fn: () => void) => void }): void {
+  if (browser.startsWith('without')) {
+    const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+    Reflect.deleteProperty(AbortSignal, 'any');
+    t.after(() => Object.defineProperty(AbortSignal, 'any', native));
+  }
+}
 
-test('a stop while the answer streams rejects with the stop itself, and its text was streamed', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const provider = stoppableProvider();
-  const visitor = new AbortController();
-  const streamed: string[] = [];
-  let texted = () => undefined as void;
-  const first = new Promise<void>((resolve) => {
-    texted = resolve;
-  });
-  const answer = webSession(config(provider.fetch)).chat({
-    messages: [], signal: visitor.signal, onText: (delta) => {
-      streamed.push(delta);
-      texted();
-    },
-  });
-  await provider.reached;
-  provider.respond();
-  provider.write(eventsOf([TEXT_ANSWER[0]]));
-  await first;
-  visitor.abort(STOP);
-  await assert.rejects(answer, (failure) => failure === STOP);
-  assert.deepEqual(streamed, ['Read ']);
-});
+for (const browser of ['with AbortSignal.any', 'without AbortSignal.any']) {
+  test(`${browser}, a stop while the call waits for its headers rejects with the stop itself, not as a silent provider`,
+    async (t) => {
+      withoutAnyIf(browser, t);
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const provider = stoppableProvider();
+      const visitor = new AbortController();
+      const answer = webSession(config(provider.fetch)).chat({ messages: [], signal: visitor.signal });
+      await provider.reached;
+      t.mock.timers.tick(PROVIDER_SILENCE_MS - 1);
+      visitor.abort(STOP);
+      await assert.rejects(answer, (failure) => failure === STOP);
+      assert.equal(provider.signal()?.reason, STOP);
+    });
+
+  test(`${browser}, a stop while the answer streams rejects with the stop itself, and its text was streamed`,
+    async (t) => {
+      withoutAnyIf(browser, t);
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const provider = stoppableProvider();
+      const visitor = new AbortController();
+      const streamed: string[] = [];
+      let texted = () => undefined as void;
+      const first = new Promise<void>((resolve) => {
+        texted = resolve;
+      });
+      const answer = webSession(config(provider.fetch)).chat({
+        messages: [], signal: visitor.signal, onText: (delta) => {
+          streamed.push(delta);
+          texted();
+        },
+      });
+      await provider.reached;
+      provider.respond();
+      provider.write(eventsOf([TEXT_ANSWER[0]]));
+      await first;
+      visitor.abort(STOP);
+      await assert.rejects(answer, (failure) => failure === STOP);
+      assert.deepEqual(streamed, ['Read ']);
+    });
+}
 
 test('the provider\'s headers restart the limit, so a slow first byte and a slow first chunk keep the call',
   async (t) => {

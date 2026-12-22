@@ -77,9 +77,10 @@ for (const browser of ['with AbortSignal.any', 'without AbortSignal.any']) {
       withoutAny(t);
     }
     const stops = { callers: new AbortController(), own: new AbortController() };
-    const { release } = eitherSignal(stops.callers.signal, stops.own.signal);
+    const { signal, release } = eitherSignal(stops.callers.signal, stops.own.signal);
     release();
     release();
+    assert.equal(signal.aborted, false);
     assert.equal(listeners(stops.callers.signal), 0);
     assert.equal(listeners(stops.own.signal), 0);
     eitherSignal(undefined, stops.own.signal).release();

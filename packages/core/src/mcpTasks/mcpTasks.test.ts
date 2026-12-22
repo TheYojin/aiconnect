@@ -1,6 +1,7 @@
 // A site's tool that its MCP server runs as a task (mcpToolSource.ts, mcpTasks/): the client follows the task to its
 // end, records it under the model's call id while it runs, resumes the call after a page that loaded again without
-// running the tool again, cancels the task on the visitor's Stop, and leaves it running when the chat leaves the page.
+// running the tool again, cancels the task on the visitor's Stop, closes a call the server has not answered yet on that
+// Stop, also in a browser without `AbortSignal.any`, and leaves it running when the chat leaves the page.
 // Servers of both revisions answer over real HTTP (taskServers.testing.ts), and the tab's sessionStorage is a map.
 
 import assert from 'node:assert/strict';
@@ -343,6 +344,23 @@ test('a task followed to its result keeps no listener on the page\'s signal, wit
   await settle();
   server.finish('Done');
   assert.equal(await call, 'Done');
+  assert.equal(getEventListeners(page.signal, 'abort').length, 0);
+});
+
+test('a Stop closes a call the server that offers tasks has not answered yet, without AbortSignal.any', async (t) => {
+  openTab(t);
+  const native = Object.getOwnPropertyDescriptor(AbortSignal, 'any')!;
+  Reflect.deleteProperty(AbortSignal, 'any');
+  t.after(() => Object.defineProperty(AbortSignal, 'any', native));
+  const server = modernTaskServer({ holdsCalls: true });
+  const source = await sourceOn(await listening(server.http, t));
+  const page = new AbortController();
+  const call = source.callTool('report', {}, { signal: page.signal });
+  const held = await server.held;
+  page.abort(new DOMException('Stopped by visitor', 'AbortError'));
+  const ended = await Promise.race([call.then(() => 'answered', () => 'stopped'), settle().then(() => 'still open')]);
+  assert.equal(ended, 'stopped');
+  await held.closed;
   assert.equal(getEventListeners(page.signal, 'abort').length, 0);
 });
 

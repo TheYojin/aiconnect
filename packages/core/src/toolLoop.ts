@@ -95,8 +95,10 @@ export interface ConversationRun {
   added: ChatMessage[];
   approvalMemory?: ApprovalMemory;
   signal?: AbortSignal;
-  // Lets go of the caller's signal once the run ended (eitherSignal.ts).
+  // Lets go of the caller's signal once the run and the waits it resumed ended (eitherSignal.ts).
   release?: () => void;
+  // The waits for the calls an earlier page left that have not ended yet (toolLoopCalls.ts).
+  waits: Set<Promise<unknown>>;
   watch?: StreamWatch;
 }
 
@@ -143,7 +145,7 @@ function startRun(options: ConversationOptions): ConversationRun {
   const history = approval ? withApprovalInstructions(options.messages) : options.messages;
   const approvalMemory = approval ? memoryOf(approval) : undefined;
   if (!guard) {
-    return { options, history, added: [], approvalMemory, signal: options.signal };
+    return { options, history, added: [], approvalMemory, signal: options.signal, waits: new Set() };
   }
   guard.remember(options.messages);
   const question = options.messages.findLast((message) => message.role === 'user');
@@ -154,7 +156,7 @@ function startRun(options: ConversationOptions): ConversationRun {
   const cut = new AbortController();
   const { signal, release } = eitherSignal(options.signal, cut.signal);
   const watch = watchStream(guard, options.onText, () => cut.abort());
-  return { options, history, added: [], approvalMemory, signal, release, watch };
+  return { options, history, added: [], approvalMemory, signal, release, watch, waits: new Set() };
 }
 
 // The model receives each tool's name, description and input schema. A tool's title and annotations are for the
@@ -407,8 +409,23 @@ export async function runConversation(options: ConversationOptions): Promise<Cha
   try {
     return await runSteps(run);
   } finally {
-    run.release?.();
+    releaseRun(run);
   }
+}
+
+// Lets go of the caller's signal once the run and every wait it resumed ended. A run can fail while a call an earlier
+// page left still waits, as when the site's tools cannot be loaded, and the visitor's Stop then still cancels that
+// call's task, as it does where the browser has `AbortSignal.any`.
+function releaseRun(run: ConversationRun): void {
+  const { release, waits } = run;
+  if (!release) {
+    return;
+  }
+  if (waits.size === 0) {
+    release();
+    return;
+  }
+  void Promise.all(waits).then(release);
 }
 
 // The run's steps: the calls an earlier page left, the call the visitor allowed, then the model's answers.

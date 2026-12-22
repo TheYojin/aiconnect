@@ -2,15 +2,16 @@
 // passes the model's call id on every call; a conversation whose last answer holds calls with no result asks the
 // source's `resume` for each; a call the source holds passes the approval gate, as any call does, and gets its result
 // from the source, running no tool, and a declined one has its task cancelled; a resumed call follows the visitor's
-// Stop in a browser without `AbortSignal.any`, such as Safari 17.0 to 17.3; a call the source holds nothing for, and
-// every call of a source without `resume`, gets the interrupted result with no card and no run; a run stopped before
-// it began asks the source for nothing.
+// Stop in a browser without `AbortSignal.any`, such as Safari 17.0 to 17.3, even once a run that failed left it
+// waiting; a call the source holds nothing for, and every call of a source without `resume`, gets the interrupted
+// result with no card and no run; a run stopped before it began asks the source for nothing.
 
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import type { ConversationApproval } from './approval/approvalGate.ts';
 import { createApprovalMemory } from './approval/approvalMemory.ts';
+import { createChatGuard } from './guards/chatGuard.ts';
 import { runConversation } from './toolLoop.ts';
 import type {
   AssistantMessage, ChatMessage, ChatRequest, ProviderSession, ToolCall, ToolCallOptions, ToolResumeOptions,
@@ -123,6 +124,10 @@ test('a call left without a result resumes and keeps no listener on the visitor\
     const stop = new AbortController();
     const added = await runConversation({ session, tools, approval, messages: left, signal: stop.signal });
     assert.deepEqual(added.map(({ role }) => role), ['tool', 'assistant']);
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
+    // With the guard, the run's join lets go as the run ends, since the wait ended before it.
+    await runConversation({ session, tools, approval, guard: createChatGuard(), messages: left, signal: stop.signal });
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
     // A source that holds nothing for the call answers at once, and keeps nothing either.
     const unheld = shop([]);
     await runConversation({ session, tools: unheld.tools, approval, messages: left, signal: stop.signal });
@@ -153,6 +158,42 @@ test('a call left without a result follows the visitor\'s Stop while it waits, w
   assert.equal(resumed[0].signal?.reason, 'Stop');
   assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
 });
+
+// A run can fail while a call an earlier page left still waits, as when the site's tools cannot be loaded. The
+// visitor's Stop still cancels that wait, as it does where the browser has `AbortSignal.any`: the run's join with the
+// guard's cut lets go of the visitor's signal once the wait ended, not when the run did.
+test('a call left waiting by a run that failed still follows the visitor\'s Stop, without AbortSignal.any',
+  async (t) => {
+    withoutAny(t);
+    const resumed: { options: ToolResumeOptions; answer: (text: string) => void }[] = [];
+    const tools: ToolSource = {
+      listTools: async () => {
+        throw new Error('The catalog is down');
+      },
+      callTool: async () => 'Order placed',
+      resume: (_name, _callId, options = {}) => new Promise((resolve, reject) => {
+        resumed.push({ options, answer: resolve });
+        options.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+      }),
+    };
+    const { approval } = cards('approve');
+    const { session } = sessionAnswering({ role: 'assistant', content: 'Order 7 is placed.' });
+    const stop = new AbortController();
+    const failing = () => assert.rejects(runConversation({
+      session, tools, approval, guard: createChatGuard(), messages: left, signal: stop.signal,
+    }));
+    // A wait that gets its result lets go of the visitor's signal then.
+    await failing();
+    assert.notEqual(getEventListeners(stop.signal, 'abort').length, 0);
+    resumed[0].answer('Order 7 placed');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
+    // A wait still open when the visitor presses Stop has its task cancelled.
+    await failing();
+    assert.equal(resumed[1].options.signal?.aborted, false);
+    stop.abort('Stop');
+    assert.equal(resumed[1].options.signal?.reason, 'Stop');
+  });
 
 test('a call the source holds nothing for gets the interrupted result, with no card and no run', async () => {
   const { tools, calls, resumed } = shop([]);

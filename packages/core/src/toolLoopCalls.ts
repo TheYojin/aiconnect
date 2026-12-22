@@ -56,7 +56,11 @@ export function resumeWaiting(tools: ToolSource, calls: ToolCall[], run: Convers
     const waited = tools.resume?.(call.name, call.id, { signal, images }) ?? null;
     // The wait ends with its result, or with the Stop or the decline that cancels its task.
     if (waited) {
-      waited.catch(() => {}).finally(release);
+      const ended: Promise<unknown> = waited.catch(() => {}).finally(() => {
+        release();
+        run.waits.delete(ended);
+      });
+      run.waits.add(ended);
     } else {
       release();
     }
